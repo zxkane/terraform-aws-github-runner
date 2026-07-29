@@ -89,3 +89,16 @@ jobs:
             (cd "${image}" && packer validate -evaluate-datasources .)
             echo "::endgroup::"
           done
+
+      - name: Validate shared AMI variables
+        run: |
+          for image in images/ubuntu-resolute images/ubuntu-resolute-arm64; do
+            echo "::group::Validating ${image} with shared.pkrvars.hcl"
+            (cd "${image}" && packer validate -evaluate-datasources -var-file=shared.pkrvars.hcl .)
+            echo "::endgroup::"
+          done
+
+      - name: Verify Chrome provisioning
+        run: |
+          apk add --no-cache jq
+          bash images/chrome-install.test.sh
