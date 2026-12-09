@@ -20,8 +20,30 @@ export async function dispatch(
   return await handleWorkflowJob(event, eventType, config.matcherConfig!, config.queueSelectionStrategy);
 }
 
+// Fork-local: an allow list entry is either a repository full name (`owner/repo`),
+// matched exactly as upstream does, or `owner/*`, which allows every repository of
+// that owner. GitHub treats owner names case-insensitively, so the owner in
+// `owner/*` is compared without case. Anything else, a bare `*` included, matches
+// nothing.
+export function isRepositoryAllowed(fullName: string, allowList: string[]): boolean {
+  const [owner, repo, ...rest] = fullName.split('/');
+  const wellFormed = owner !== '' && repo !== undefined && repo !== '' && rest.length === 0;
+  return allowList.some((entry) => {
+    if (!entry.endsWith('/*')) {
+      return entry === fullName;
+    }
+    const entryOwner = entry.slice(0, -2);
+    return (
+      wellFormed && entryOwner !== '' && !entryOwner.includes('/') && entryOwner.toLowerCase() === owner.toLowerCase()
+    );
+  });
+}
+
 function validateRepoInAllowList(event: WorkflowJobEvent, config: ConfigDispatcher) {
-  if (config.repositoryAllowList.length > 0 && !config.repositoryAllowList.includes(event.repository.full_name)) {
+  if (
+    config.repositoryAllowList.length > 0 &&
+    !isRepositoryAllowed(event.repository.full_name, config.repositoryAllowList)
+  ) {
     logger.info(`Received event from unauthorized repository ${event.repository.full_name}`);
     throw new ValidationError(403, `Received event from unauthorized repository ${event.repository.full_name}`);
   }
