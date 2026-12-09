@@ -61,7 +61,7 @@ variable "repository_allow_list" {
 
   validation {
     condition = length(var.repository_allow_list) > 0 && alltrue([
-      for entry in var.repository_allow_list : can(regex("^[A-Za-z0-9-]+/(\\*|[A-Za-z0-9_.-]+)$", entry))
+      for entry in var.repository_allow_list : can(regex("^[A-Za-z0-9_.-]+/(\\*|[A-Za-z0-9_.-]+)$", entry))
     ])
     error_message = "repository_allow_list must be a non-empty list of owner/* or owner/repository entries."
   }
