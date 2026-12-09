@@ -75,6 +75,7 @@
 | <a name="input_ami_release_github_repository"></a> [ami\_release\_github\_repository](#input\_ami\_release\_github\_repository) | GitHub owner/repository allowed to assume the AMI release OIDC roles | `string` | `"zxkane/terraform-aws-github-runner"` | no |
 | <a name="input_github_app_id"></a> [github\_app\_id](#input\_github\_app\_id) | GitHub App ID (from App settings page) | `string` | n/a | yes |
 | <a name="input_github_app_key_base64"></a> [github\_app\_key\_base64](#input\_github\_app\_key\_base64) | GitHub App private key, base64 encoded. Generate via: base64 -w 0 < app.pem | `string` | n/a | yes |
+| <a name="input_repository_allow_list"></a> [repository\_allow\_list](#input\_repository\_allow\_list) | Repositories whose jobs may use the runners: `owner/*` for every repository of an owner, or `owner/repo` | `list(string)` | <pre>[<br/>  "zxkane/*",<br/>  "hmob-app/*"<br/>]</pre> | no |
 | <a name="input_subnet_ids"></a> [subnet\_ids](#input\_subnet\_ids) | List of private subnet IDs for runners (need NAT Gateway for outbound internet) | `list(string)` | n/a | yes |
 | <a name="input_tf_state_bucket"></a> [tf\_state\_bucket](#input\_tf\_state\_bucket) | S3 bucket name for Terraform state | `string` | `"my-terraform-state"` | no |
 | <a name="input_tf_state_lock_table"></a> [tf\_state\_lock\_table](#input\_tf\_state\_lock\_table) | DynamoDB table name for Terraform state locking | `string` | `"my-terraform-locks"` | no |

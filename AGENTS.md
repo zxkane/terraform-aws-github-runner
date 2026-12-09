@@ -52,6 +52,41 @@ runs-on: [self-hosted, linux, x64]
 
 Each fleet has `exactMatch=true` on its label matcher, so a job's labels must match the fleet's labels exactly — jobs cannot leak across architectures.
 
+## Repository Allow List
+
+The dispatcher only accepts jobs from repositories in `repository_allow_list`
+(`deployments/shared-runners/variables.tf`, passed to the module as
+`repository_white_list`, read by the dispatcher lambda as
+`REPOSITORY_ALLOW_LIST`). An event from any other repository is answered with a
+403 and never reaches a scale-up queue. Two entry forms:
+
+- `owner/*` — every repository of that owner, owner compared without case. This
+  form is **fork-local** (`isRepositoryAllowed()` in
+  `lambdas/functions/webhook/src/runners/dispatch.ts`); upstream only matches
+  full names. Keep it, and its tests in `dispatch.test.ts`, when rebasing.
+- `owner/repo` — that one repository, matched exactly, as upstream does.
+
+Why it exists: the GitHub App's installations decide which repositories send
+`workflow_job` events, and the deployment used to accept all of them (empty
+list). That is only safe while the App is private and installed on one account.
+The list makes the pool's own decision explicit, so a new installation on
+another account — for example once the App is made installable by other
+accounts — gets no runners until its owner is listed here.
+
+To add an owner, change the variable's default (not a `-var`: `03-deploy.sh` does
+not pass it) and apply. The plan changes only the dispatcher lambda's
+environment. The validation rejects an empty list, which would accept everyone.
+
+Check rejections in the dispatcher log:
+
+```sql
+fields @timestamp, @message
+| filter @message like /unauthorized repository/
+| sort @timestamp desc
+```
+
+(log group `/aws/lambda/<prefix>-dispatch-to-runner`).
+
 ## Passing Terraform Variables
 
 Variables aren't stored in `tfvars` files; they're passed at runtime. Existing values can be pulled from state:

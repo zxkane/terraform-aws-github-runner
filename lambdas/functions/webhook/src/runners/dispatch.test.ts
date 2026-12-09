@@ -7,7 +7,7 @@ import workFlowJobEvent from '../../test/resources/github_workflowjob_event.json
 import runnerConfig from '../../test/resources/multi_runner_configurations.json';
 
 import { RunnerConfig, sendActionRequest } from '../sqs';
-import { dispatch } from './dispatch';
+import { dispatch, isRepositoryAllowed } from './dispatch';
 import { ConfigDispatcher } from '../ConfigLoader';
 import { logger } from '@aws-github-runner/aws-powertools-util';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -72,6 +72,49 @@ describe('Dispatcher', () => {
       const resp = await dispatch(event, 'workflow_job', config);
       expect(resp.statusCode).toBe(201);
       expect(sendActionRequest).toHaveBeenCalled();
+    });
+
+    describe('owner entries (owner/*) in the allow list', () => {
+      it.each([
+        ['the owner', ['github-aws-runners/*']],
+        ['the owner in another case', ['GitHub-AWS-Runners/*']],
+        ['the owner among other entries', ['someone/else', 'other-owner/*', 'github-aws-runners/*']],
+      ])('should handle workflow_job events when the list names %s', async (_, allowList) => {
+        config = await createConfig(allowList);
+        const event = workFlowJobEvent as unknown as WorkflowJobEvent;
+        const resp = await dispatch(event, 'workflow_job', config);
+        expect(resp.statusCode).toBe(201);
+        expect(sendActionRequest).toHaveBeenCalled();
+      });
+
+      it.each([
+        ['another owner', ['codertocat/*']],
+        ['a prefix of the owner', ['github-aws/*']],
+        ['a longer owner name', ['github-aws-runners-x/*']],
+        ['a bare wildcard', ['*']],
+        ['an empty owner', ['/*']],
+        ['a nested path', ['github-aws-runners/terraform-aws-github-runner/*']],
+        ['another repository of the same owner', ['github-aws-runners/other-repository']],
+        [
+          'the repository in another case (exact entries stay exact)',
+          ['GitHub-AWS-Runners/terraform-aws-github-runner'],
+        ],
+      ])('should not handle workflow_job events when the list only names %s', async (_, allowList) => {
+        config = await createConfig(allowList);
+        const event = workFlowJobEvent as unknown as WorkflowJobEvent;
+        await expect(dispatch(event, 'workflow_job', config)).rejects.toMatchObject({
+          statusCode: 403,
+        });
+        expect(sendActionRequest).not.toHaveBeenCalled();
+      });
+
+      it('should not let an owner entry match a malformed repository name', () => {
+        expect(isRepositoryAllowed('github-aws-runners', ['github-aws-runners/*'])).toBe(false);
+        expect(isRepositoryAllowed('github-aws-runners/', ['github-aws-runners/*'])).toBe(false);
+        expect(isRepositoryAllowed('github-aws-runners/a/b', ['github-aws-runners/*'])).toBe(false);
+        expect(isRepositoryAllowed('/repo', ['/*'])).toBe(false);
+        expect(isRepositoryAllowed('github-aws-runners/repo', ['github-aws-runners/*'])).toBe(true);
+      });
     });
 
     it('should match labels', async () => {

@@ -75,6 +75,9 @@ module "runners" {
     webhook_secret = random_id.webhook_secret.hex
   }
 
+  # Read by the dispatcher lambda (REPOSITORY_ALLOW_LIST); see the variable.
+  repository_white_list = var.repository_allow_list
+
   # Enable the few fleet-level CloudWatch metrics the upstream lambdas emit:
   #   GitHubAppRateLimitRemaining (dimensions: AppId)
   #   RetryJob                    (dimensions: Environment, RetryCount)
