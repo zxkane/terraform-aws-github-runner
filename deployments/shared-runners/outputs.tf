@@ -30,6 +30,11 @@ output "runners_label_amd64" {
   value       = "[\"self-hosted\", \"linux\", \"x64\"]"
 }
 
+output "runners_label_windows" {
+  description = "GitHub Actions label set for Windows x64 self-hosted jobs"
+  value       = "[\"self-hosted\", \"windows\", \"x64\"]"
+}
+
 output "ami_release_configuration" {
   description = "Values to configure as GitHub Actions repository secrets after apply"
   value = {

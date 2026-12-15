@@ -65,6 +65,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
   echo "Runner labels for CI workflows:"
   terraform output runners_label_arm64
   terraform output runners_label_amd64
+  terraform output runners_label_windows
 else
   echo "Cancelled."
 fi
