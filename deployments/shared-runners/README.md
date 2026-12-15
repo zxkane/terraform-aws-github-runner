@@ -89,6 +89,7 @@
 | <a name="output_runners_label_amd64"></a> [runners\_label\_amd64](#output\_runners\_label\_amd64) | GitHub Actions label set for amd64 self-hosted jobs |
 | <a name="output_runners_label_arm64"></a> [runners\_label\_arm64](#output\_runners\_label\_arm64) | GitHub Actions label set for arm64 self-hosted jobs |
 | <a name="output_runners_label_windows"></a> [runners\_label\_windows](#output\_runners\_label\_windows) | GitHub Actions label set for Windows x64 self-hosted jobs |
+| <a name="output_runners_label_windows_release"></a> [runners\_label\_windows\_release](#output\_runners\_label\_windows\_release) | GitHub Actions label set for Windows x64 release builds on ephemeral runners |
 | <a name="output_webhook_authorizer"></a> [webhook\_authorizer](#output\_webhook\_authorizer) | Inputs for scripts/webhook-authorizer.sh verify (or detach, to roll back) |
 | <a name="output_webhook_endpoint"></a> [webhook\_endpoint](#output\_webhook\_endpoint) | API Gateway webhook URL — configure this in your GitHub App settings |
 | <a name="output_webhook_secret"></a> [webhook\_secret](#output\_webhook\_secret) | Webhook secret — configure this in your GitHub App settings |

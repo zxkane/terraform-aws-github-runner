@@ -36,6 +36,7 @@ The deployment / migration scripts (`03-deploy.sh`, `04-migrate-to-multi-runner.
 | `linux-arm64` | arm64 | `c8g.2xlarge` (Graviton4) | 10 | `github-runner-ubuntu-resolute-arm64-*` | General CI |
 | `linux-amd64` | x64 | `c7a.4xlarge` / `c7i.4xlarge` / `m7a.4xlarge` | 5 | `github-runner-ubuntu-resolute-amd64-*` | GPU container image builds (no GPU on the runner host itself) |
 | `windows-x64` | x64 | `c7i.2xlarge` / `c7a.2xlarge` / `m7i.2xlarge` / `c6i.2xlarge` | 2 | Amazon `Windows_Server-2022-English-Full-ECS_Optimized-*` (module default) | Windows-native builds and tests (MSVC); see "Windows fleet" |
+| `windows-x64-release` | x64 | same as `windows-x64` | 1 | same as `windows-x64` | Release builds, **ephemeral** (one fresh instance per job); see "Windows fleet" |
 
 Shared config across the two Linux fleets: persistent runners, 15-min idle timeout, Spot with `price-capacity-optimized` allocation, 60 GB encrypted gp3 root, SSM enabled, no userdata, runner binary pre-installed in the AMI. The Windows fleet shares the persistent/Spot/SSM settings but differs on image, userdata, timeouts and disk; see "Windows fleet".
 
@@ -52,6 +53,9 @@ runs-on: [self-hosted, linux, x64]
 
 # Windows x64 (MSVC builds, Windows-only tests)
 runs-on: [self-hosted, windows, x64]
+
+# Windows x64 release builds: a fresh ephemeral instance per job
+runs-on: [self-hosted, windows-x64-release]
 ```
 
 Always name the OS. An unqualified `[self-hosted, x64]` matches both
@@ -433,9 +437,10 @@ How an instance comes up (`modules/runners/templates/user-data.ps1`, with
 4. `start-runner.ps1` registers the runner and starts it as a scheduled task.
 
 Things that follow from that:
-- **Cold start is ~20–30 minutes**, mostly the Build Tools install.
-  `runner_boot_time_in_minutes = 45` keeps scale-down from tagging a
-  still-installing instance as an orphan; lower it only with measured boot times.
+- **Cold start is about 8 minutes** from launch to a registered runner
+  (measured 2026-12-15 on `c7a.2xlarge`). `runner_boot_time_in_minutes = 25`
+  keeps scale-down from tagging a still-installing instance as an orphan; raise
+  it if a slow download ever pushes boots past it.
   `minimum_running_time_in_minutes = 60` (counted from launch) leaves time to
   reuse the instance after its first job. If cold starts dominate, the next step
   is a baked Windows AMI ("option B"), which needs a Packer build reachable over
@@ -446,14 +451,36 @@ Things that follow from that:
   writes it to its own `ami_id` parameter, so Windows patches arrive with routine
   deploys.
 - **Language toolchains belong to the workflows.** The host has git, the AWS
-  CLI, PowerShell 7 and MSVC, nothing else: install rustup, Node and so on in the job, ideally
-  idempotently so a persistent runner keeps them.
+  CLI, PowerShell 7 and MSVC, nothing else: install rustup, Node and so on in
+  the job, idempotently so a persistent runner keeps them.
 - **No workspace hygiene hook** (`images/hooks/job-started.sh` is bash and lives
   in the Linux AMIs). `actions/checkout` handles a clean workdir on its own.
 - **No container jobs.** GitHub supports `container:`, `services:` and Docker
   container actions only on Linux runners.
 - **Windows Defender stays on**, which slows large builds. Excluding the work
   directory is a security trade-off to make deliberately, not a default.
+
+### Release builds: `windows-x64-release`
+
+The persistent `windows-x64` hosts run pull-request code with an elevated
+account and live for an hour, so anything a job leaves behind (a dependency's
+`build.rs`, a replaced tool) can reach the next job on the same instance. A
+binary that gets published must not be built there. `windows-x64-release` is
+the same image and post-install, with three differences:
+- `enable_ephemeral_runners = true`: JIT-registered, one job, then the instance
+  terminates itself. Nothing carries over between release builds.
+- `runner_disable_default_labels = true` with labels
+  `[self-hosted, windows-x64-release]` only. A release runner cannot take a
+  `[self-hosted, windows, x64]` job, and a persistent runner cannot take a
+  release job, in GitHub's runner assignment as well as in the dispatcher.
+- The runner runs as LocalSystem, not the `runner` account (see the exception
+  below). Use it for builds, not for tests that depend on the account they run
+  as: the downstream project keeps its release-time Windows tests on
+  `windows-x64`, which produce no artifacts.
+
+A workflow should select it through its own variable and fall back to
+GitHub-hosted `windows-latest`, never to the persistent fleet, so that an unset
+variable cannot quietly move a release build back onto a shared host.
 
 ### Approved exception: the runner runs elevated
 
@@ -466,7 +493,9 @@ exception on 2026-12-15, with no expiry date:
   with an S4U logon, which Windows only allows from an elevated token; the
   non-elevated path needs an interactive desktop session that a server runner
   does not have. GitHub-hosted Windows runners run elevated for the same reason.
-- **Scope:** the `windows-x64` fleet only.
+- **Scope:** both Windows fleets. On `windows-x64-release` the runner is
+  ephemeral and upstream runs it inline in user data, which EC2Launch v2 runs
+  as LocalSystem; the instance is discarded after one job.
 - **Compensating controls:** private repositories only (the shared-pool rule),
   repository-level runner registration so an instance serves one repository,
   the dispatcher's owner allow list, IMDSv2 required with hop limit 1, no
