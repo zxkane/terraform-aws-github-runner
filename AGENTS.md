@@ -477,13 +477,15 @@ the same image and post-install, with three differences:
   `[self-hosted, windows-x64-release]` only. A release runner cannot take a
   `[self-hosted, windows, x64]` job, and a persistent runner cannot take a
   release job, in GitHub's runner assignment as well as in the dispatcher.
-- The runner runs as LocalSystem, not the `runner` account (see the exception
-  below), inside the user-data PowerShell process. It inherits that process's
-  environment, which is why the post-install step reloads `PATH` after
-  installing PowerShell 7: without it, `shell: pwsh` steps fail with
-  `pwsh: command not found`. Use it for builds, not for tests that depend on the account they run
-  as: the downstream project keeps its release-time Windows tests on
-  `windows-x64`, which produce no artifacts.
+- The runner does not run as the `runner` account. Upstream starts it inline
+  in the user-data PowerShell process, so it runs as the account EC2Launch v2
+  runs user data as: the built-in local `Administrator` (`whoami` in a job
+  printed `<host>\administrator`, 2026-12-15). See the exception below. It
+  also inherits that process's environment, which is why the post-install
+  step reloads `PATH` after installing PowerShell 7: without it, `shell: pwsh`
+  steps fail with `pwsh: command not found`. Use it for builds, not for tests
+  that depend on the account they run as: the downstream project keeps its
+  release-time Windows tests on `windows-x64`, which produce no artifacts.
 
 A workflow should select it through its own variable and fall back to
 GitHub-hosted `windows-latest`, never to the persistent fleet, so that an unset
@@ -501,8 +503,8 @@ exception on 2026-12-15, with no expiry date:
   non-elevated path needs an interactive desktop session that a server runner
   does not have. GitHub-hosted Windows runners run elevated for the same reason.
 - **Scope:** both Windows fleets. On `windows-x64-release` the runner is
-  ephemeral and upstream runs it inline in user data, which EC2Launch v2 runs
-  as LocalSystem; the instance is discarded after one job.
+  ephemeral and upstream runs it inline in user data, as the built-in local
+  `Administrator`; the instance is discarded after one job.
 - **Compensating controls:** private repositories only (the shared-pool rule),
   repository-level runner registration so an instance serves one repository,
   the dispatcher's owner allow list, IMDSv2 required with hop limit 1, no
