@@ -65,6 +65,10 @@ locals {
     if ($LASTEXITCODE -ne 0) {
       Write-Warning "PowerShell 7 install failed with exit code $LASTEXITCODE"
     }
+    # An ephemeral runner starts inside this process and inherits its PATH,
+    # which predates the install; reload it so the runner can find pwsh. (A
+    # persistent runner starts from a scheduled task and reads the registry.)
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 
     Write-Host "Installing Visual Studio 2022 Build Tools (VCTools workload)"
     try {
@@ -110,6 +114,15 @@ locals {
     # measured ~8 minutes on 2026-12-15 (Windows boot, Chocolatey, PowerShell 7,
     # Build Tools); 25 leaves room for a slow download.
     runner_boot_time_in_minutes = 25
+    # Job retry re-checks a queued job after the delay and launches another
+    # runner if it is still queued. The Linux fleets' 180 s is shorter than a
+    # Windows cold start, so every cold start launched a second instance; 900
+    # (the module's maximum) is past launch plus the 30 s webhook delay.
+    job_retry = {
+      enable           = true
+      max_attempts     = 1
+      delay_in_seconds = 900
+    }
     # Measured from launch, not from the last job. At 15 the instance would be
     # reclaimed as soon as its first job ends, so every job would pay the cold
     # start; 60 keeps it around for a burst of pushes.

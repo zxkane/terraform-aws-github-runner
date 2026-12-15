@@ -442,7 +442,11 @@ Things that follow from that:
   keeps scale-down from tagging a still-installing instance as an orphan; raise
   it if a slow download ever pushes boots past it.
   `minimum_running_time_in_minutes = 60` (counted from launch) leaves time to
-  reuse the instance after its first job. If cold starts dominate, the next step
+  reuse the instance after its first job.
+- **Job retry waits 900 s, not the Linux fleets' 180 s.** Job retry re-checks a
+  queued job after the delay and launches another runner if it is still queued.
+  At 180 s every Windows cold start launched a second, unused instance. 900 s is
+  the module's maximum and longer than a cold start. If cold starts dominate, the next step
   is a baked Windows AMI ("option B"), which needs a Packer build reachable over
   Session Manager plus a third key in `ami-release.tf` and its workflows.
 - **The image is not under the AMI release workflow.** No active/previous/
@@ -474,7 +478,10 @@ the same image and post-install, with three differences:
   `[self-hosted, windows, x64]` job, and a persistent runner cannot take a
   release job, in GitHub's runner assignment as well as in the dispatcher.
 - The runner runs as LocalSystem, not the `runner` account (see the exception
-  below). Use it for builds, not for tests that depend on the account they run
+  below), inside the user-data PowerShell process. It inherits that process's
+  environment, which is why the post-install step reloads `PATH` after
+  installing PowerShell 7: without it, `shell: pwsh` steps fail with
+  `pwsh: command not found`. Use it for builds, not for tests that depend on the account they run
   as: the downstream project keeps its release-time Windows tests on
   `windows-x64`, which produce no artifacts.
 
