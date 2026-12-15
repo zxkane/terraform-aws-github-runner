@@ -138,8 +138,8 @@ locals {
   # Release builds get a fresh instance per job, so nothing a pull request ran
   # on the persistent windows-x64 hosts can reach a published binary.
   # Ephemeral runners register with JIT config and run inside user data, which
-  # EC2Launch v2 runs as LocalSystem. Default labels are off, so a release
-  # runner carries only these two labels: it never takes a
+  # EC2Launch v2 runs as the built-in local Administrator. Default labels are
+  # off, so a release runner carries only these two labels: it never takes a
   # [self-hosted, windows, x64] job, and a persistent runner never takes a
   # release job.
   windows_release_runner_config = merge(local.windows_runner_config, {
