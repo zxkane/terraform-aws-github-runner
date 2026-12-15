@@ -44,6 +44,74 @@ locals {
       delay_in_seconds = 180
     }
   }
+
+  # ─── Windows fleet (option A: Amazon's Windows AMI + boot-time install) ───
+  # No baked image: the module's user-data.ps1 installs Chocolatey, git, AWS CLI
+  # and the CloudWatch agent, copies the runner from the binaries-syncer bucket,
+  # then runs this post-install step before the runner registers. It adds the
+  # MSVC toolchain + Windows SDK that `*-pc-windows-msvc` builds (Rust, C++,
+  # node-gyp) link against. Language toolchains such as rustup stay in the
+  # workflows, as on the Linux fleets.
+  #
+  # The bootstrapper's Authenticode signature is checked before it runs. A
+  # failure only warns: the runner still registers and its jobs fail loudly at
+  # link time, with C:\UserData.log shipped to CloudWatch, instead of the
+  # instance dying silently before registration.
+  windows_userdata_post_install = <<-EOT
+    Write-Host "Installing Visual Studio 2022 Build Tools (VCTools workload)"
+    try {
+      $vsBootstrapper = Join-Path $env:TEMP "vs_buildtools.exe"
+      Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vs_buildtools.exe" -OutFile $vsBootstrapper -UseBasicParsing
+      $signature = Get-AuthenticodeSignature -FilePath $vsBootstrapper
+      if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") {
+        throw "vs_buildtools.exe signature is not a valid Microsoft signature: $($signature.Status)"
+      }
+      $vsArgs = @("--quiet", "--wait", "--norestart", "--nocache", "--add", "Microsoft.VisualStudio.Workload.VCTools", "--includeRecommended")
+      $vsInstall = Start-Process -FilePath $vsBootstrapper -ArgumentList $vsArgs -Wait -PassThru
+      if ($vsInstall.ExitCode -notin @(0, 3010)) {
+        throw "vs_buildtools.exe exited with $($vsInstall.ExitCode)"
+      }
+      Remove-Item $vsBootstrapper -Force
+      Write-Host "Visual Studio Build Tools installed"
+    } catch {
+      Write-Warning "Visual Studio Build Tools install failed: $_"
+    }
+  EOT
+
+  windows_runner_config = merge(local.common_runner_config, {
+    runner_os           = "windows"
+    runner_architecture = "x64"
+    # start-runner.ps1 creates this local account, adds it to Administrators,
+    # disables UAC and runs the runner task at the highest run level. That is an
+    # approved exception to the baseline's no-Administrator rule; see AGENTS.md
+    # "Windows fleet".
+    runner_run_as       = "runner"
+    runner_extra_labels = ["windows", "x64"]
+    # Windows license is billed per vCPU, so 2xlarge rather than the amd64
+    # fleet's 4xlarge. Several families widen the spot pools.
+    instance_types        = ["c7i.2xlarge", "c7a.2xlarge", "m7i.2xlarge", "c6i.2xlarge"]
+    runners_maximum_count = 2
+    # No `ami`: the module's Windows default applies, the newest Amazon-owned
+    # Windows_Server-2022-English-Full-ECS_Optimized-* image, re-resolved on
+    # every apply.
+    enable_userdata               = true
+    enable_runner_binaries_syncer = true
+    userdata_post_install         = local.windows_userdata_post_install
+    # The scale-down lambda marks an instance that has not registered within
+    # the boot time as an orphan and terminates it. Windows boot plus the
+    # Build Tools install takes ~20-30 minutes.
+    runner_boot_time_in_minutes = 45
+    # Measured from launch, not from the last job. At 15 the instance would be
+    # reclaimed as soon as its first job ends, so every job would pay the cold
+    # start; 60 keeps it around for a burst of pushes.
+    minimum_running_time_in_minutes = 60
+    block_device_mappings = [{
+      device_name = "/dev/sda1"
+      volume_size = 100
+      volume_type = "gp3"
+      encrypted   = true
+    }]
+  })
 }
 
 resource "random_id" "webhook_secret" {
@@ -55,9 +123,10 @@ data "aws_caller_identity" "current" {}
 # ─── Multi-architecture GitHub Actions Runners ───
 # arm64 fleet  → c8g (Graviton4)         — general CI workloads
 # amd64 fleet  → c7a / c7i / m7a         — GPU container image builds (no GPU on the runner itself)
+# windows-x64  → c7i / c7a / m7i / c6i   — Windows-native builds and tests (MSVC)
 #
-# Jobs route by GitHub label (`arm64` vs `x64`). exactMatch=true on each matcher
-# prevents cross-routing between fleets.
+# Jobs route by GitHub label (`linux` + `arm64` / `x64`, or `windows` + `x64`).
+# exactMatch=true on each matcher prevents cross-routing between fleets.
 module "runners" {
   source = "../../modules/multi-runner"
 
@@ -125,6 +194,14 @@ module "runners" {
           id_ssm_parameter_arn = aws_ssm_parameter.runner_ami_active["amd64"].arn
         }
       })
+    }
+
+    "windows-x64" = {
+      matcherConfig = {
+        labelMatchers = [["self-hosted", "windows", "x64"]]
+        exactMatch    = true
+      }
+      runner_config = local.windows_runner_config
     }
   }
 }

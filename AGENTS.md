@@ -4,7 +4,7 @@ This is the single source of truth for coding agents working in this repository.
 `CLAUDE.md` is a three-line pointer that imports this file, so Claude Code
 discovery keeps working — put content here, never there.
 
-This deployment is shared across multiple projects. Jobs route to architecture-specific fleets via GitHub labels (`arm64` / `x64`).
+This deployment is shared across multiple projects. Jobs route to OS- and architecture-specific fleets via GitHub labels (`linux` + `arm64` / `x64`, or `windows` + `x64`).
 
 ## Deployment Info
 
@@ -35,8 +35,9 @@ The deployment / migration scripts (`03-deploy.sh`, `04-migrate-to-multi-runner.
 |-------|--------------|----------------|----:|-----------|---------|
 | `linux-arm64` | arm64 | `c8g.2xlarge` (Graviton4) | 10 | `github-runner-ubuntu-resolute-arm64-*` | General CI |
 | `linux-amd64` | x64 | `c7a.4xlarge` / `c7i.4xlarge` / `m7a.4xlarge` | 5 | `github-runner-ubuntu-resolute-amd64-*` | GPU container image builds (no GPU on the runner host itself) |
+| `windows-x64` | x64 | `c7i.2xlarge` / `c7a.2xlarge` / `m7i.2xlarge` / `c6i.2xlarge` | 2 | Amazon `Windows_Server-2022-English-Full-ECS_Optimized-*` (module default) | Windows-native builds and tests (MSVC); see "Windows fleet" |
 
-Shared config across both fleets: persistent runners, 15-min idle timeout, Spot with `price-capacity-optimized` allocation, 60 GB encrypted gp3 root, SSM enabled, no userdata, runner binary pre-installed in the AMI.
+Shared config across the two Linux fleets: persistent runners, 15-min idle timeout, Spot with `price-capacity-optimized` allocation, 60 GB encrypted gp3 root, SSM enabled, no userdata, runner binary pre-installed in the AMI. The Windows fleet shares the persistent/Spot/SSM settings but differs on image, userdata, timeouts and disk; see "Windows fleet".
 
 ## Workflow Configuration
 
@@ -48,7 +49,15 @@ runs-on: [self-hosted, linux, arm64]
 
 # amd64 (e.g. building GPU container images)
 runs-on: [self-hosted, linux, x64]
+
+# Windows x64 (MSVC builds, Windows-only tests)
+runs-on: [self-hosted, windows, x64]
 ```
+
+Always name the OS. An unqualified `[self-hosted, x64]` matches both
+`linux-amd64` and `windows-x64`; the dispatcher's `first` queue selection sends it
+to `linux-amd64` (fleets sort by key), but GitHub may still hand it to an idle
+Windows runner already registered to the same repository.
 
 Each fleet has `exactMatch=true` on its label matcher, so a job's labels must match the fleet's labels exactly — jobs cannot leak across architectures.
 
@@ -402,6 +411,71 @@ Why: when a workflow with `concurrency.cancel-in-progress: true` SIGTERMs an in-
 There's a self-contained test for both at `images/hooks/job-started.test.sh` — run `bash images/hooks/job-started.test.sh` after any change to the hook.
 
 **No opt-out by design.** A future operator who finds the hook "slowing things down" because every job re-clones should not strip it without re-reading `docs/superpowers/specs/2026-05-25-job-started-hook-design.md`. The most likely "I want to opt out for caching" case is exactly the case where the bug bites (long-lived persistent runner serving multiple jobs).
+
+## Windows fleet
+
+`windows-x64` runs on Amazon's own Windows Server 2022 image instead of a baked
+AMI ("option A"). It was added for a downstream Rust project whose Windows
+build and tests need the MSVC toolchain and a real Windows host; cross-compiling
+from Linux covers the build but not the tests.
+
+How an instance comes up (`modules/runners/templates/user-data.ps1`, with
+`enable_userdata = true`):
+1. Chocolatey, then `git` and `awscli` from Chocolatey, and the CloudWatch agent.
+2. The runner zip from the fleet's binaries-syncer bucket
+   (`enable_runner_binaries_syncer = true`; the Linux fleets have no syncer).
+3. `local.windows_userdata_post_install` in `main.tf`: Visual Studio 2022 Build
+   Tools with the `VCTools` workload (MSVC, Windows SDK), from Microsoft's
+   bootstrapper after an Authenticode check. A failed install only warns, so the
+   runner still registers and the job fails at link time with a readable log.
+4. `start-runner.ps1` registers the runner and starts it as a scheduled task.
+
+Things that follow from that:
+- **Cold start is ~20–30 minutes**, mostly the Build Tools install.
+  `runner_boot_time_in_minutes = 45` keeps scale-down from tagging a
+  still-installing instance as an orphan; lower it only with measured boot times.
+  `minimum_running_time_in_minutes = 60` (counted from launch) leaves time to
+  reuse the instance after its first job. If cold starts dominate, the next step
+  is a baked Windows AMI ("option B"), which needs a Packer build reachable over
+  Session Manager plus a third key in `ami-release.tf` and its workflows.
+- **The image is not under the AMI release workflow.** No active/previous/
+  recovery parameters, no promotion or rollback, and the housekeeper never sees
+  it. The module resolves the newest Amazon image on each `terraform apply` and
+  writes it to its own `ami_id` parameter, so Windows patches arrive with routine
+  deploys.
+- **Language toolchains belong to the workflows.** The image has git, the AWS
+  CLI and MSVC, nothing else: install rustup, Node and so on in the job, ideally
+  idempotently so a persistent runner keeps them.
+- **No workspace hygiene hook** (`images/hooks/job-started.sh` is bash and lives
+  in the Linux AMIs). `actions/checkout` handles a clean workdir on its own.
+- **No container jobs.** GitHub supports `container:`, `services:` and Docker
+  container actions only on Linux runners.
+- **Windows Defender stays on**, which slows large builds. Excluding the work
+  directory is a security trade-off to make deliberately, not a default.
+
+### Approved exception: the runner runs elevated
+
+`start-runner.ps1` (upstream) adds the runner account (`runner_run_as =
+"runner"`) to `Administrators`, disables UAC and registers the runner task with
+`RunLevel Highest`. This conflicts with the security baseline rule that
+services must not run as Administrator. The repository owner approved an
+exception on 2026-12-15, with no expiry date:
+- **Why:** the downstream project's Windows tests register Task Scheduler tasks
+  with an S4U logon, which Windows only allows from an elevated token; the
+  non-elevated path needs an interactive desktop session that a server runner
+  does not have. GitHub-hosted Windows runners run elevated for the same reason.
+- **Scope:** the `windows-x64` fleet only.
+- **Compensating controls:** private repositories only (the shared-pool rule),
+  repository-level runner registration so an instance serves one repository,
+  the dispatcher's owner allow list, IMDSv2 required with hop limit 1, no
+  secrets in user data (the registration token comes from SSM and is deleted
+  after use), and Spot instances recycled by scale-down.
+- The Linux fleets are not in this exception's scope, though their `ubuntu`
+  account also has passwordless sudo and is in the `docker` group.
+
+Do not "fix" this by patching `modules/runners/templates/start-runner.ps1`: keep
+`modules/` free of fork-local changes. A non-elevated runner would need a
+deployment-local `userdata_content` and would break those tests.
 
 ## Other Notes
 
