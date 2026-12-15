@@ -35,6 +35,11 @@ output "runners_label_windows" {
   value       = "[\"self-hosted\", \"windows\", \"x64\"]"
 }
 
+output "runners_label_windows_release" {
+  description = "GitHub Actions label set for Windows x64 release builds on ephemeral runners"
+  value       = "[\"self-hosted\", \"windows-x64-release\"]"
+}
+
 output "ami_release_configuration" {
   description = "Values to configure as GitHub Actions repository secrets after apply"
   value = {

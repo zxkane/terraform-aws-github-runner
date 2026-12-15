@@ -66,6 +66,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
   terraform output runners_label_arm64
   terraform output runners_label_amd64
   terraform output runners_label_windows
+  terraform output runners_label_windows_release
 else
   echo "Cancelled."
 fi

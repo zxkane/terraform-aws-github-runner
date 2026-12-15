@@ -106,9 +106,10 @@ locals {
     enable_runner_binaries_syncer = true
     userdata_post_install         = local.windows_userdata_post_install
     # The scale-down lambda marks an instance that has not registered within
-    # the boot time as an orphan and terminates it. Windows boot plus the
-    # Build Tools install takes ~20-30 minutes.
-    runner_boot_time_in_minutes = 45
+    # the boot time as an orphan and terminates it. Launch to registered runner
+    # measured ~8 minutes on 2026-12-15 (Windows boot, Chocolatey, PowerShell 7,
+    # Build Tools); 25 leaves room for a slow download.
+    runner_boot_time_in_minutes = 25
     # Measured from launch, not from the last job. At 15 the instance would be
     # reclaimed as soon as its first job ends, so every job would pay the cold
     # start; 60 keeps it around for a burst of pushes.
@@ -119,6 +120,22 @@ locals {
       volume_type = "gp3"
       encrypted   = true
     }]
+  })
+
+  # Release builds get a fresh instance per job, so nothing a pull request ran
+  # on the persistent windows-x64 hosts can reach a published binary.
+  # Ephemeral runners register with JIT config and run inside user data, which
+  # EC2Launch v2 runs as LocalSystem. Default labels are off, so a release
+  # runner carries only these two labels: it never takes a
+  # [self-hosted, windows, x64] job, and a persistent runner never takes a
+  # release job.
+  windows_release_runner_config = merge(local.windows_runner_config, {
+    enable_ephemeral_runners      = true
+    runner_disable_default_labels = true
+    runner_extra_labels           = ["self-hosted", "windows-x64-release"]
+    runners_maximum_count         = 1
+    # Only reclaims an instance whose job was cancelled before it registered.
+    minimum_running_time_in_minutes = 20
   })
 }
 
@@ -132,6 +149,7 @@ data "aws_caller_identity" "current" {}
 # arm64 fleet  → c8g (Graviton4)         — general CI workloads
 # amd64 fleet  → c7a / c7i / m7a         — GPU container image builds (no GPU on the runner itself)
 # windows-x64  → c7i / c7a / m7i / c6i   — Windows-native builds and tests (MSVC)
+# windows-x64-release → same, ephemeral  — release builds, one fresh instance per job
 #
 # Jobs route by GitHub label (`linux` + `arm64` / `x64`, or `windows` + `x64`).
 # exactMatch=true on each matcher prevents cross-routing between fleets.
@@ -210,6 +228,14 @@ module "runners" {
         exactMatch    = true
       }
       runner_config = local.windows_runner_config
+    }
+
+    "windows-x64-release" = {
+      matcherConfig = {
+        labelMatchers = [["self-hosted", "windows-x64-release"]]
+        exactMatch    = true
+      }
+      runner_config = local.windows_release_runner_config
     }
   }
 }
