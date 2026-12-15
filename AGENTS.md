@@ -424,10 +424,12 @@ How an instance comes up (`modules/runners/templates/user-data.ps1`, with
 1. Chocolatey, then `git` and `awscli` from Chocolatey, and the CloudWatch agent.
 2. The runner zip from the fleet's binaries-syncer bucket
    (`enable_runner_binaries_syncer = true`; the Linux fleets have no syncer).
-3. `local.windows_userdata_post_install` in `main.tf`: Visual Studio 2022 Build
-   Tools with the `VCTools` workload (MSVC, Windows SDK), from Microsoft's
-   bootstrapper after an Authenticode check. A failed install only warns, so the
-   runner still registers and the job fails at link time with a readable log.
+3. `local.windows_userdata_post_install` in `main.tf`: PowerShell 7 (`pwsh`,
+   the default `run:` shell on Windows, which Windows Server lacks) from
+   Chocolatey, then Visual Studio 2022 Build Tools with the `VCTools` workload
+   (MSVC, Windows SDK) from Microsoft's bootstrapper after an Authenticode
+   check. A failed install only warns, so the runner still registers and the job
+   fails with a readable error instead.
 4. `start-runner.ps1` registers the runner and starts it as a scheduled task.
 
 Things that follow from that:
@@ -443,8 +445,8 @@ Things that follow from that:
   it. The module resolves the newest Amazon image on each `terraform apply` and
   writes it to its own `ami_id` parameter, so Windows patches arrive with routine
   deploys.
-- **Language toolchains belong to the workflows.** The image has git, the AWS
-  CLI and MSVC, nothing else: install rustup, Node and so on in the job, ideally
+- **Language toolchains belong to the workflows.** The host has git, the AWS
+  CLI, PowerShell 7 and MSVC, nothing else: install rustup, Node and so on in the job, ideally
   idempotently so a persistent runner keeps them.
 - **No workspace hygiene hook** (`images/hooks/job-started.sh` is bash and lives
   in the Linux AMIs). `actions/checkout` handles a clean workdir on its own.

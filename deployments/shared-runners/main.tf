@@ -48,16 +48,24 @@ locals {
   # ─── Windows fleet (option A: Amazon's Windows AMI + boot-time install) ───
   # No baked image: the module's user-data.ps1 installs Chocolatey, git, AWS CLI
   # and the CloudWatch agent, copies the runner from the binaries-syncer bucket,
-  # then runs this post-install step before the runner registers. It adds the
-  # MSVC toolchain + Windows SDK that `*-pc-windows-msvc` builds (Rust, C++,
-  # node-gyp) link against. Language toolchains such as rustup stay in the
-  # workflows, as on the Linux fleets.
+  # then runs this post-install step before the runner registers. It adds
+  # PowerShell 7 and the MSVC toolchain + Windows SDK that `*-pc-windows-msvc`
+  # builds (Rust, C++, node-gyp) link against. Language toolchains such as
+  # rustup stay in the workflows, as on the Linux fleets.
   #
-  # The bootstrapper's Authenticode signature is checked before it runs. A
-  # failure only warns: the runner still registers and its jobs fail loudly at
-  # link time, with C:\UserData.log shipped to CloudWatch, instead of the
-  # instance dying silently before registration.
+  # The Build Tools bootstrapper's Authenticode signature is checked before it
+  # runs. A failure only warns: the runner still registers and its jobs fail
+  # loudly, with C:\UserData.log shipped to CloudWatch, instead of the instance
+  # dying silently before registration.
   windows_userdata_post_install = <<-EOT
+    # Windows Server ships only Windows PowerShell 5.1, but `shell: pwsh` steps
+    # (the Actions default on Windows) need PowerShell 7.
+    Write-Host "Installing PowerShell 7"
+    choco install powershell-core -y --no-progress
+    if ($LASTEXITCODE -ne 0) {
+      Write-Warning "PowerShell 7 install failed with exit code $LASTEXITCODE"
+    }
+
     Write-Host "Installing Visual Studio 2022 Build Tools (VCTools workload)"
     try {
       $vsBootstrapper = Join-Path $env:TEMP "vs_buildtools.exe"
