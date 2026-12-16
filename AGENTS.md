@@ -352,8 +352,33 @@ AMI security/freshness baseline (both architectures must satisfy):
 - **cloud-init degraded tolerance**: the first provisioner runs `cloud-init status --wait || [ $? -eq 2 ]` — exit 2 means cloud-init finished in a degraded (recoverable) state, common on a fresh 26.04 first boot; only exit 1 (crash) fails the build.
 - Runner binary pre-installed (`enable_runner_binaries_syncer = false`)
 - No userdata at boot (`enable_userdata = false`)
+- **SSM Agent from the base image**: the agent is the `amazon-ssm-agent` snap that
+  ships in Canonical's image; the build adds no check of its own. A broken agent
+  still cannot reach a release: Packer reaches the builder through Session Manager
+  (`ssh_interface = "session_manager"`), and `validate-release-ami.sh` runs its
+  checks on the validator with `ssm send-command`, so either step fails first.
 
 Toolchain shared by both architectures: Node.js 24, Bun, Playwright Chromium, Docker CE, AWS CLI v2, GitHub CLI (`gh`), CloudWatch Agent. The amd64 AMI also includes the latest Google Chrome Stable release available when the image is built.
+
+### Patch Manager on Ubuntu 26.04
+
+These hosts are patched by the weekly AMI rebuild (`apt-get upgrade` at bake
+time) and by scale-down recycling instances; Patch Manager is not used. Do not
+add a Patch Manager scan to boot or make one an AMI release gate without first
+running a passing probe against the current active AMI:
+
+- **2026-08-27 probe**: `AWS-RunPatchBaseline` `Scan` against the active amd64
+  AMI (Ubuntu 26.04, Python 3.14.4, SSM Agent 3.3.4793.0). The agent registered
+  and the scan refreshed apt metadata and upgraded `python3-apt`, then
+  `GetDeployablePatchSnapshotForInstance` returned `UnsupportedOperatingSystem`,
+  `PatchLinux` exited 146, and no patch compliance data was written.
+- **AWS documentation as of 2026-12-16**: the Patch Manager prerequisites list
+  Ubuntu Server 26.04 LTS as supported, but still require Python 3.0–3.12 on
+  Ubuntu, and 26.04 ships 3.14. Whether a scan now succeeds is unverified.
+
+A probe's `Scan` is not read-only: it runs `apt-get update` and may upgrade
+`python3-apt`. Run it on an instance that is not serving a job, because it can
+hold the dpkg lock a job's `apt-get` needs.
 
 ### Rolling out a new AMI
 
